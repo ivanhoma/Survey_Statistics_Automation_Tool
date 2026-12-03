@@ -23,7 +23,7 @@ MATRIX_QUESTIONS = ["Q14", "Q20", "Q27"]
 
 # Listed answers come first; unlisted answers follow in their automatic order.
 # Use exact answer labels from the printed cross tables; absent labels show 0.
-# A parent ID applies to all its items; an item ID overrides its parent.
+# Use a matrix parent ID to set one shared order for all its items.
 ANSWER_ORDERS = {
     # "Q5": ["Ни одного", "1–3", "4–10", "11–30", "Более 30"],
     # "Q23": ["Да", "Скорее да", "Скорее нет", "Нет", "Затрудняюсь ответить"],

@@ -197,11 +197,12 @@ class CrossTableTests(unittest.TestCase):
                                        respondents=lambda d: d["1. Group"].eq("A"))
             workbook = load_workbook(path)
             sheet = workbook["АбсЗнач"]
-            self.assertIn("A5:A9", [str(m) for m in sheet.merged_cells.ranges])
+            self.assertIn("A5:A12", [str(m) for m in sheet.merged_cells.ranges])
             self.assertEqual(sheet["D5"].value, 1)
-            self.assertEqual(sheet["D8"].value, 1)
-            self.assertEqual(sheet["C9"].value, "=a")
-            self.assertEqual(sheet["C9"].data_type, "s")
+            self.assertEqual(sheet["D9"].value, 1)
+            self.assertEqual([sheet.cell(r, 3).value for r in (6, 7, 8)], ["Yes", "No", "=a"])
+            self.assertEqual([sheet.cell(r, 3).value for r in (10, 11, 12)], ["Yes", "No", "=a"])
+            self.assertEqual(sheet["C12"].data_type, "s")
             workbook.close()
 
 
@@ -297,9 +298,10 @@ class ReportingSettingsTests(unittest.TestCase):
         self.assertEqual(questions[1].parent_label, prompt)
         self.assertEqual(questions[1].item_label, "Topic A - details")
         survey = Survey(data, questions, mean_questions=["Q2"],
-                        answer_orders={"Q2": ["3.0", "1.0"], "Q2.1": ["9", "1", "3"]})
-        self.assertEqual(survey.crosstab("Q2.1", "Q1").absolute.index.tolist(), ["9", "1", "3"])
-        self.assertEqual(survey.crosstab("Q2.2", "Q1").absolute.index[:2].tolist(), ["3.0", "1.0"])
+                        answer_orders={"Q2": ["9", "1", "3"]})
+        expected = ["9", "1", "3", "2.0", "8.0"]
+        self.assertEqual(survey.crosstab("Q2.1", "Q1").absolute.index.tolist(), expected)
+        self.assertEqual(survey.crosstab("Q2.2", "Q1").absolute.index.tolist(), expected)
         with tempfile.TemporaryDirectory() as temp:
             path = survey.export_excel(Path(temp) / "matrix.xlsx", ["Q2.2"], ["Q1"])
             workbook = load_workbook(path)
@@ -332,8 +334,98 @@ class ReportingSettingsTests(unittest.TestCase):
                                       answer_orders={"Q1.1": ["3", "1"]})
             self.assertEqual(survey.questions["Q1.1"].item_label, "A")
             table = survey.crosstab("Q1.1", "Q1.2")
-            self.assertEqual(table.absolute.index.tolist(), ["3", "1"])
+            self.assertEqual(table.absolute.index.tolist(), ["3", "1", "2", "4"])
             self.assertEqual(table.overall_statistics["mean"], 2)
+
+    def test_matrix_shared_options_on_both_axes_and_zero_counts(self):
+        data = pd.DataFrame({
+            "1. Group": ["A", "B", "A", "B"],
+            "2. Matrix - First": ["1-3 года", "Более 15 лет", "Other", None],
+            "2. Matrix - Second": ["8-15 лет", "Менее 1 года", "15-20 лет", "Unknown"],
+            "2. Matrix - Empty": [None, None, None, None],
+        })
+        survey = Survey(data, infer_questions(data, matrix_questions=["Q2"]))
+        expected = ["Менее 1 года", "1-3 года", "8-15 лет", "15-20 лет", "Более 15 лет",
+                    "Other", "Unknown"]
+        for item in ("Q2.1", "Q2.2", "Q2.3"):
+            with self.subTest(item=item):
+                row_table = survey.crosstab(item, "Q1")
+                column_table = survey.crosstab("Q1", item)
+                self.assertEqual(row_table.absolute.index.tolist(), expected)
+                self.assertEqual(column_table.absolute.columns.tolist(), expected)
+        first = survey.crosstab("Q2.1", "Q1")
+        self.assertEqual(first.overall_base, 3)
+        self.assertEqual(first.row_base["Unknown"], 0)
+        self.assertEqual(first.relative.loc["Unknown", "A"], 0)
+        self.assertEqual(first.absolute.loc["1-3 года", "A"], 1)
+        empty = survey.crosstab("Q2.3", "Q1")
+        self.assertEqual(empty.overall_base, 0)
+        self.assertTrue(empty.absolute.eq(0).all().all())
+        self.assertTrue(empty.relative.isna().all().all())
+
+    def test_matrix_manual_order_applies_to_all_items_and_conflicts_are_rejected(self):
+        data = pd.DataFrame({"1. Matrix - First": ["Yes", None],
+                             "1. Matrix - Second": ["No", "Unknown"]})
+        questions = infer_questions(data, matrix_questions=["Q1"])
+        for key in ("Q1", "Q1.1", "Q1.2"):
+            with self.subTest(key=key):
+                survey = Survey(data, questions, answer_orders={key: ["Unknown", "Never", "No"]})
+                table = survey.crosstab("Q1.1", "Q1.2")
+                expected = ["Unknown", "Never", "No", "Yes"]
+                self.assertEqual(table.absolute.index.tolist(), expected)
+                self.assertEqual(table.absolute.columns.tolist(), expected)
+                self.assertEqual(table.overall_base, 1)
+                self.assertEqual(table.absolute.loc["Yes", "No"], 1)
+                self.assertEqual(table.row_base["Never"], 0)
+        for orders in ({"Q1": ["Yes"], "Q1.2": ["No"]},
+                       {"Q1.1": ["Yes"], "Q1.2": ["No"]}):
+            with self.subTest(orders=orders), self.assertRaisesRegex(ValueError, "share one answer order"):
+                Survey(data, questions, answer_orders=orders)
+
+    def test_matrix_union_survives_exclusion_and_explicit_schemas(self):
+        data = pd.DataFrame({"1. Matrix - First": ["3", "1"],
+                             "1. Matrix - Second": ["2", None]})
+        questions = infer_questions(data, matrix_questions=["Q1"], exclude=["Q1.1"])
+        survey = Survey(data, questions, mean_questions=["Q1"])
+        table = survey.crosstab("Q1.2", "Q1.2")
+        self.assertEqual(table.absolute.index.tolist(), ["1", "2", "3"])
+        self.assertEqual(table.overall_base, 1)
+        self.assertEqual(table.overall_statistics["mean"], 2)
+        explicit = Survey(data, [
+            Question("Q1.1", "First", "single", "1. Matrix - First", options=["3", "1", "0"]),
+            Question("Q1.2", "Second", "single", "1. Matrix - Second"),
+        ])
+        table = explicit.crosstab("Q1.1", "Q1.2")
+        self.assertEqual(table.absolute.index.tolist(), ["3", "1", "0", "2"])
+        self.assertEqual(table.absolute.columns.tolist(), ["3", "1", "0", "2"])
+
+    def test_excel_column_question_borders_preserve_row_borders_and_mean_format(self):
+        from openpyxl import load_workbook
+
+        data = pd.DataFrame({"score": ["1", "3"], "group": ["A", "B"], "single": ["Yes", "Yes"]})
+        survey = Survey(data, [Question("score", "Score", "single", "score"),
+                               Question("group", "Group", "single", "group"),
+                               Question("single", "Single", "single", "single")],
+                        mean_questions=["score"])
+        with tempfile.TemporaryDirectory() as temp:
+            path = survey.export_excel(Path(temp) / "borders.xlsx", ["score"], ["group", "single"])
+            workbook = load_workbook(path)
+            for sheet in workbook:
+                start = 6 if sheet.title == "Проценты" else 5
+                for row in range(1, sheet.max_row + 1):
+                    for column, edge in ((start, "left"), (start + 1, "right"),
+                                         (start + 2, "left"), (start + 2, "right")):
+                        with self.subTest(sheet=sheet.title, row=row, column=column, edge=edge):
+                            border = getattr(sheet.cell(row, column).border, edge)
+                            self.assertEqual(border.style, "thin")
+                            self.assertEqual(border.color.rgb, "00C8D2DF")
+                self.assertIsNone(sheet.cell(6, start).border.right.style)
+                self.assertEqual(sheet.cell(5, start).border.top.style, "thin")
+                self.assertEqual(sheet.cell(5, start).border.bottom.style, "thin")
+                self.assertEqual(sheet.cell(8, 3).value, "Среднее")
+                self.assertEqual(sheet.cell(8, start).number_format, "0.00")
+                self.assertEqual(sheet.cell(8, start + 2).value, 2)
+            workbook.close()
 
 
 if __name__ == "__main__":

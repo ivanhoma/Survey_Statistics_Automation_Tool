@@ -42,6 +42,10 @@ who did not answer a banner question. Each banner uses its pair-specific base,
 shown above its cells. Percentages are numeric Excel percentages; zero bases
 produce blank percentages. Multiple choice percentages can exceed 100% in sum.
 Matrix items are separate single-choice blocks grouped under their parent.
+All items share the matrix's full answer list in the same order, including zero
+counts for options not selected in an item. Vertical borders separate column
+question groups from the merged headers to the bottom of both sheets, matching
+the horizontal row separators.
 Means are ordinary numbers on both sheets, formatted with two decimal places;
 the extra overall count column on the percentage sheet is blank for mean rows.
 Score groupings and explicit missing answer categories are not automatically added.
@@ -73,8 +77,10 @@ Use exact string labels from the printed cross tables, including punctuation
 and decimals (e.g. Q13 uses `"4.0"`, not `"4"`). Listed answers come first;
 unlisted answers follow in their existing order. Listed answers absent from the
 data appear with zero counts, so check spelling carefully. Duplicate or blank
-labels and unknown question IDs raise an error. A parent key such as `"Q14"`
-applies to all its items; `"Q14.2"` overrides the parent order for that item.
+labels and unknown question IDs raise an error. Use a parent key such as `"Q14"`
+to set one order for the entire matrix. An order specified for an individual
+item such as `"Q14.2"` also applies to the entire matrix. Conflicting parent or
+item orders raise an error so rows always stay aligned.
 
 **Means.** `MEAN_QUESTIONS` selects numeric single-choice questions for additional
 mean rows. A matrix parent selects all its items. Answers must be entirely numeric;
@@ -96,6 +102,10 @@ dashes inside the prompt or the remaining item labels. For example, headers
 The shared prompt appears once in a merged Excel cell. For a format where a
 shared prefix is also part of the item wording, define explicit `Question`
 objects with `parent_label` and `item_label`.
+The shared answer list includes answers from all source items, even when an
+individual item is excluded from reporting. Each item still keeps its own
+respondent base. Choices absent from every source item can be added through
+`ANSWER_ORDERS` or explicit `Question.options`.
 
 These settings are also available through the library:
 

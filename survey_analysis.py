@@ -1,6 +1,7 @@
 """Respondent-based cross tables for single and multiple choice surveys."""
 
 from dataclasses import dataclass, field
+from copy import copy
 from math import isfinite
 from pathlib import Path
 from typing import Callable, Literal, Mapping, Sequence
@@ -119,7 +120,7 @@ class Survey:
         self._encoded = {}
         for q in questions:
             self._encoded[q.id] = self._encode(q)
-        # Parent orders apply to every item; individual item orders take priority.
+        # Matrix orders are synchronized across items below.
         orders = answer_orders or {}
         for question_id in orders:
             self.resolve_questions([question_id])
@@ -134,6 +135,27 @@ class Survey:
                     raise ValueError(f"{q.id}: answer order must contain unique nonempty string labels.")
                 membership, eligible = self._encoded[q.id]
                 labels = preferred + [v for v in membership.columns if v not in preferred]
+                self._encoded[q.id] = (membership.reindex(columns=labels, fill_value=False), eligible)
+        matrix_groups = {}
+        for q in questions:
+            if q.kind == "single" and "." in q.id:
+                matrix_groups.setdefault(q.id.rsplit(".", 1)[0], []).append(q)
+        for parent, items in matrix_groups.items():
+            configured = [list(orders[key]) for key in [parent, *(q.id for q in items)]
+                          if orders.get(key) is not None]
+            if configured and any(order != configured[0] for order in configured[1:]):
+                raise ValueError(
+                    f"{parent}: matrix items must share one answer order. "
+                    f"Set answer_orders[{parent!r}] and remove conflicting item orders."
+                )
+            shared = order_answers(list(dict.fromkeys(
+                label for q in items for label in self._encoded[q.id][0].columns)))
+            # Preserve an explicitly supplied schema order, unless overridden.
+            preferred = (configured[0] if configured else
+                         next((list(q.options) for q in items if q.options is not None), []))
+            labels = preferred + [label for label in shared if label not in preferred]
+            for q in items:
+                membership, eligible = self._encoded[q.id]
                 self._encoded[q.id] = (membership.reindex(columns=labels, fill_value=False), eligible)
         self._numeric_values = {}
         for question_id in self.resolve_questions(mean_questions):
@@ -508,6 +530,15 @@ class Survey:
                         if end > start:
                             sheet.merge_cells(start_row=start, start_column=1, end_row=end, end_column=1)
                     pos = next_pos
+                # Separate question banners through the merged headers and all data rows.
+                # Copy existing borders so row separators survive at intersections.
+                for start, end in banner_spans:
+                    for row in range(1, len(values) + 1):
+                        for column, edge in ((start, "left"), (end, "right")):
+                            cell = sheet.cell(row, column)
+                            border = copy(cell.border)
+                            setattr(border, edge, line_color)
+                            cell.border = border
                 for col, col_width in (("A", 30), ("B", 30), ("C", 65), ("D", 14)):
                     sheet.column_dimensions[col].width = col_width
                 for col in range(5, width + 1):
@@ -556,10 +587,14 @@ def infer_questions(data: pd.DataFrame, *, exclude: Sequence[str] = (),
                 "one answer per", "one response per")):
                 if parts is None:
                     raise ValueError(f"{question_id}: matrix headers need a common prompt followed by a spaced dash.")
+                # Pool the full source matrix before excluding individual items.
+                options = order_answers(list(dict.fromkeys(
+                    value for column in columns for value in data[column].map(_clean).dropna())))
                 for position, (column, item_label) in enumerate(zip(columns, parts[1]), start=1):
                     item_id = f"{question_id}.{position}"
                     if item_id not in exclude:
                         questions.append(Question(item_id, column, "single", column,
+                                                  options=options,
                                                   parent_label=label, item_label=item_label))
                 continue
             if parts is None:
