@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+outputs/
+.qa/
+.idea/
+
+# Local survey inputs and reference documents.
+/*.xlsx
+/*.xls
+/*.csv
+/*.tsv
+/*.docx
+
+# Local credentials and environment settings.
+.env
+.env.*
