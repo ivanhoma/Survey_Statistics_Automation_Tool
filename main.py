@@ -6,7 +6,7 @@ from survey_analysis import Survey
 
 
 ROOT = Path(__file__).resolve().parent
-SOURCE = ROOT / "Массив_опрос_специалистов_Гордей_с_кодировкой.xlsx"
+SOURCE = ROOT / "Filename.xlsx"
 
 # Exclude unwanted questions here. Matrix IDs expand into their single-choice items.
 # IDs refer to the XLSX headers; the questionnaire DOCX uses different numbering.
